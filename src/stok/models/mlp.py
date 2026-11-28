@@ -9,13 +9,12 @@ class SwiGLU(nn.Module):
     Implements x -> W_down( SiLU(W_gate x) ⊙ (W_up x) ).
     """
 
-    def __init__(self, d_model: int, expansion: float, dropout: float):
+    def __init__(self, d_model: int, expansion: float):
         """Initialize SwiGLU feedforward block.
 
         Args:
             d_model: Model dimension.
             expansion: Expansion factor (hidden_dim = d_model * expansion).
-            dropout: Dropout probability.
         """
         super().__init__()
         # set hidden dimesion to nearest multiple of 256 after expansion ratio
@@ -24,7 +23,6 @@ class SwiGLU(nn.Module):
         self.w_up = nn.Linear(d_model, hidden, bias=False)
         self.w_gate = nn.Linear(d_model, hidden, bias=False)
         self.w_down = nn.Linear(hidden, d_model, bias=False)
-        self.dropout = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward pass through SwiGLU.
@@ -37,5 +35,4 @@ class SwiGLU(nn.Module):
         """
         up = self.w_up(x)
         gate = F.silu(self.w_gate(x))
-        y = self.w_down(up * gate)
-        return self.dropout(y)
+        return self.w_down(up * gate)
