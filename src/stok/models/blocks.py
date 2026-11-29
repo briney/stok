@@ -60,7 +60,7 @@ class EncoderBlock(nn.Module):
         self.drop1 = nn.Dropout(resid_dropout)
 
         self.norm2 = Norm(d_model)
-        self.mlp = SwiGLU(d_model=d_model, expansion=ffn_mult, dropout=resid_dropout)
+        self.mlp = SwiGLU(d_model=d_model, expansion=ffn_mult)
         self.drop2 = nn.Dropout(resid_dropout)
 
     def forward(

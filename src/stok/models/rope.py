@@ -32,16 +32,22 @@ class RotaryEmbedding(nn.Module):
         """
         rope_dim = head_dim
         assert rope_dim % 2 == 0, "head_dim must be even for RoPE"
-        inv_freq = 1.0 / (
-            self.base
-            ** (torch.arange(0, rope_dim, 2, device=device, dtype=dtype) / rope_dim)
-        )
-        # Positions [0..L-1]
-        t = torch.arange(seq_len, device=device, dtype=dtype)
-        freqs = torch.einsum("l,d->ld", t, inv_freq)  # [L, rope_dim/2]
-        emb = torch.cat([freqs, freqs], dim=-1)  # [L, rope_dim]
-        self._cos = emb.cos()[None, None, :, :]  # [1,1,L,rope_dim]
-        self._sin = emb.sin()[None, None, :, :]
+        # Compute frequencies and trig in fp32 (or fp64) so bf16/fp16 never collapse positions > 256.
+        calc_dtype = torch.float64 if dtype == torch.float64 else torch.float32
+        with torch.autocast(device.type, enabled=False):
+            inv_freq = 1.0 / (
+                self.base
+                ** (
+                    torch.arange(0, rope_dim, 2, device=device, dtype=calc_dtype)
+                    / rope_dim
+                )
+            )
+            # Positions [0..L-1]
+            t = torch.arange(seq_len, device=device, dtype=calc_dtype)
+            freqs = torch.outer(t, inv_freq)  # [L, rope_dim/2]
+            emb = torch.cat([freqs, freqs], dim=-1)  # [L, rope_dim]
+            self._cos = emb.cos().to(dtype=dtype)[None, None, :, :]  # [1,1,L,rope_dim]
+            self._sin = emb.sin().to(dtype=dtype)[None, None, :, :]
         self._cached_params = (seq_len, rope_dim)
 
     def get_cos_sin(

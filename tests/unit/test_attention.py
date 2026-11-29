@@ -7,6 +7,7 @@ import torch
 import torch.nn.functional as F
 
 from stok.models.attention import MultiheadAttention
+from stok.models.blocks import EncoderBlock
 from stok.models.encoder import Encoder
 from stok.models.rope import RotaryEmbedding, apply_rope
 
@@ -59,3 +60,56 @@ def test_padded_keys_do_not_change_unpadded_outputs():
         encoder(x, key_padding_mask=padding)[:, :-4],
         encoder(changed, key_padding_mask=padding)[:, :-4],
     )
+
+
+@pytest.mark.parametrize("dtype,atol", [(torch.bfloat16, 1e-2), (torch.float16, 1e-3)])
+def test_rope_reduced_precision_preserves_long_positions(dtype, atol):
+    seq_len, head_dim, base = 1280, 64, 10000.0
+    inv_freq = 1.0 / (
+        base ** (torch.arange(0, head_dim, 2, dtype=torch.float64) / head_dim)
+    )
+    angles = torch.arange(seq_len, dtype=torch.float64)[:, None] * inv_freq[None, :]
+    emb = torch.cat([angles, angles], dim=-1)
+    expected_cos = emb.cos()[None, None, :, :].float()
+    expected_sin = emb.sin()[None, None, :, :].float()
+
+    rope = RotaryEmbedding(base=base)
+    with torch.autocast("cpu", dtype=torch.bfloat16, enabled=dtype == torch.bfloat16):
+        cos, sin = rope.get_cos_sin(
+            seq_len=seq_len, head_dim=head_dim, device=torch.device("cpu"), dtype=dtype
+        )
+
+    assert cos.dtype == dtype and sin.dtype == dtype
+    torch.testing.assert_close(cos.float(), expected_cos, atol=atol, rtol=0.0)
+    torch.testing.assert_close(sin.float(), expected_sin, atol=atol, rtol=0.0)
+    unique_positions = torch.unique(
+        torch.cat([cos[0, 0], sin[0, 0]], dim=-1), dim=0
+    ).shape[0]
+    assert unique_positions == seq_len
+
+
+def test_encoder_block_applies_mlp_dropout_once():
+    torch.manual_seed(0)
+    block = EncoderBlock(
+        d_model=256,
+        n_heads=4,
+        attn_dropout=0.0,
+        resid_dropout=0.25,
+        rope=RotaryEmbedding(),
+    ).train()
+    with torch.no_grad():
+        block.attn.out.weight.zero_()
+    x = torch.randn(16, 128, 256)
+    mlp_delta = block(x) - x
+    zero_fraction = float((mlp_delta == 0).float().mean())
+    assert abs(zero_fraction - 0.25) < 0.01
+    block.eval()
+    no_drop = EncoderBlock(
+        d_model=256,
+        n_heads=4,
+        attn_dropout=0.0,
+        resid_dropout=0.0,
+        rope=RotaryEmbedding(),
+    ).eval()
+    no_drop.load_state_dict(block.state_dict())
+    assert torch.equal(block(x), no_drop(x))
