@@ -104,5 +104,12 @@ def test_encoder_block_applies_mlp_dropout_once():
     zero_fraction = float((mlp_delta == 0).float().mean())
     assert abs(zero_fraction - 0.25) < 0.01
     block.eval()
-    eval_delta = block(x) - x
-    assert float((eval_delta == 0).float().mean()) == 0.0
+    no_drop = EncoderBlock(
+        d_model=256,
+        n_heads=4,
+        attn_dropout=0.0,
+        resid_dropout=0.0,
+        rope=RotaryEmbedding(),
+    ).eval()
+    no_drop.load_state_dict(block.state_dict())
+    assert torch.equal(block(x), no_drop(x))
